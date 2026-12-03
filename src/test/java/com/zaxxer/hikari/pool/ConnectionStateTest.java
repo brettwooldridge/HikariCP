@@ -24,14 +24,19 @@ import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.assertFalse;
 
 import java.sql.Connection;
+import java.sql.DriverManager;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.SQLFeatureNotSupportedException;
 import java.sql.Statement;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.Test;
 
 import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
+import com.zaxxer.hikari.mocks.StubConnection;
+import com.zaxxer.hikari.mocks.StubDataSource;
 import com.zaxxer.hikari.util.UtilityElf;
 
 public class ConnectionStateTest
@@ -90,6 +95,110 @@ public class ConnectionStateTest
 
       int transactionIsolation = UtilityElf.getTransactionIsolation(config.getTransactionIsolation());
       assertSame(Connection.TRANSACTION_REPEATABLE_READ, transactionIsolation);
+   }
+
+   @Test
+   public void testTransactionIsolationAfterConnectionFailure() throws SQLException
+   {
+      checkIsolationAfterFailure("08S01", null, Connection.TRANSACTION_READ_COMMITTED);
+   }
+
+   @Test
+   public void testConfiguredTransactionIsolationAfterConnectionFailure() throws SQLException
+   {
+      checkIsolationAfterFailure("08S01", "TRANSACTION_SERIALIZABLE", Connection.TRANSACTION_SERIALIZABLE);
+   }
+
+   @Test
+   public void testTransactionIsolationAfterOtherFailure() throws SQLException
+   {
+      checkIsolationAfterFailure("42000", null, Connection.TRANSACTION_READ_COMMITTED);
+   }
+
+   @Test
+   public void testConfiguredTransactionIsolationWithUnsupportedDetection() throws SQLException
+   {
+      Connection physicalConnection = new StubConnection() {
+         @Override
+         public int getTransactionIsolation() throws SQLException
+         {
+            throw new SQLFeatureNotSupportedException();
+         }
+      };
+
+      try (HikariDataSource ds = newHikariDataSource()) {
+         ds.setInitializationFailTimeout(-1);
+         ds.setMinimumIdle(0);
+         ds.setMaximumPoolSize(1);
+         ds.setConnectionTimeout(5000);
+         ds.setTransactionIsolation("TRANSACTION_SERIALIZABLE");
+         ds.setDataSource(new StubDataSource() {
+            @Override
+            public Connection getConnection()
+            {
+               return physicalConnection;
+            }
+         });
+
+         try (Connection connection = ds.getConnection()) {
+            assertSame(physicalConnection, connection.unwrap(Connection.class));
+         }
+      }
+   }
+
+   private void checkIsolationAfterFailure(String sqlState, String configuredIsolation, int expectedIsolation) throws SQLException
+   {
+      AtomicInteger closeCount = new AtomicInteger();
+      Connection failedConnection = new StubConnection() {
+         @Override
+         public int getTransactionIsolation() throws SQLException
+         {
+            throw new SQLException("Isolation query failed", sqlState);
+         }
+
+         @Override
+         public void setTransactionIsolation(int level) throws SQLException
+         {
+            throw new SQLException("Connection is not usable", sqlState);
+         }
+
+         @Override
+         public void close()
+         {
+            closeCount.incrementAndGet();
+         }
+      };
+
+      AtomicInteger connectionCount = new AtomicInteger();
+      try (HikariDataSource ds = newHikariDataSource()) {
+         ds.setInitializationFailTimeout(-1);
+         ds.setMinimumIdle(0);
+         ds.setMaximumPoolSize(1);
+         ds.setConnectionTimeout(5000);
+         ds.setTransactionIsolation(configuredIsolation);
+         ds.setDataSource(new StubDataSource() {
+            @Override
+            public Connection getConnection() throws SQLException
+            {
+               return connectionCount.incrementAndGet() == 1 ? failedConnection : DriverManager.getConnection("jdbc:h2:mem:isolation");
+            }
+         });
+
+         try (Connection connection = ds.getConnection(); Statement statement = connection.createStatement()) {
+            assertEquals(1, closeCount.get());
+            assertEquals(2, connectionCount.get());
+            assertEquals(expectedIsolation, connection.getTransactionIsolation());
+            try (ResultSet result = statement.executeQuery("SELECT 42")) {
+               assertTrue(result.next());
+               assertEquals(42, result.getInt(1));
+            }
+            connection.setTransactionIsolation(Connection.TRANSACTION_READ_UNCOMMITTED);
+         }
+
+         try (Connection connection = ds.getConnection()) {
+            assertEquals(expectedIsolation, connection.getTransactionIsolation());
+         }
+      }
    }
 
    @Test
