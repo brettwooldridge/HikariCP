@@ -508,7 +508,7 @@ abstract class PoolBase
       }
       catch (SQLException e) {
          logger.warn("{} - Default transaction isolation level detection failed ({}).", poolName, e.getMessage());
-         if (e.getSQLState() != null && !e.getSQLState().startsWith("08")) {
+         if (e.getSQLState() != null) {
             throw e;
          }
       }
