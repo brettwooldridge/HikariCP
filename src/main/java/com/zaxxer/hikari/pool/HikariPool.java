@@ -66,6 +66,7 @@ public final class HikariPool extends PoolBase implements HikariPoolMXBean, IBag
 
    private static final String EVICTED_CONNECTION_MESSAGE = "(connection was evicted)";
    private static final String DEAD_CONNECTION_MESSAGE = "(connection is dead)";
+   private static final String FAILED_CLEANUP_MESSAGE = "(connection cleanup failed)";
 
    private final PoolEntryCreator poolEntryCreator = new PoolEntryCreator();
    private final PoolEntryCreator postFillPoolEntryCreator = new PoolEntryCreator("After adding ");
@@ -442,6 +443,10 @@ public final class HikariPool extends PoolBase implements HikariPoolMXBean, IBag
                poolEntry.connection.endRequest();
             } catch (SQLException e) {
                logger.warn("endRequest Failed for: {},({})", poolEntry.connection, e.getMessage());
+               // the driver was asked to end the request and did not, so the session state it would
+               // have reset is unknown and the connection must not be handed out again
+               closeConnection(poolEntry, FAILED_CLEANUP_MESSAGE);
+               return;
             }
          }
          connectionBag.requite(poolEntry);

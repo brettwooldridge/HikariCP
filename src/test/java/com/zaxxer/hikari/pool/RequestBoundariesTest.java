@@ -43,6 +43,24 @@ public class RequestBoundariesTest {
    }
 
    @Test
+   public void failedEndRequestEvictsConnectionTest() throws Exception {
+      HikariPool pool = getHikariPool(true);
+      Connection conn = pool.getConnection();
+      StubConnection stubConnection = conn.unwrap(StubConnection.class);
+      stubConnection.throwOnEndRequest = true;
+      conn.close();
+
+      Connection second = pool.getConnection();
+      try {
+         Assert.assertNotSame("connection whose endRequest failed was returned to the pool",
+                              stubConnection, second.unwrap(StubConnection.class));
+      }
+      finally {
+         second.close();
+      }
+   }
+
+   @Test
    public void requestBoundaryDisabledTest() throws Exception {
       HikariPool pool = getHikariPool(false);
       Connection conn = pool.getConnection();

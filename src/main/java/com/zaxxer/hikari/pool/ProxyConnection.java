@@ -258,8 +258,14 @@ public abstract class ProxyConnection implements Connection
             delegate.clearWarnings();
          }
          catch (SQLException e) {
+            final var wasMarkedEvicted = poolEntry.isMarkedEvicted();
+
+            // the cleanup above did not complete, so this connection may still carry state belonging
+            // to the caller that is returning it and must not be handed out again
+            poolEntry.markEvicted();
+
             // when connections are aborted, exceptions are often thrown that should not reach the application
-            if (!poolEntry.isMarkedEvicted()) {
+            if (!wasMarkedEvicted) {
                throw checkException(e);
             }
          }
