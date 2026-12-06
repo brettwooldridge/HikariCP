@@ -59,6 +59,7 @@ public class StubConnection extends StubBaseConnection
    private long waitTimeout;
    public boolean beginRequestCalled = false;
    public boolean endRequestCalled = false;
+   public volatile boolean throwOnEndRequest = false;
 
    private static ScheduledExecutorService connectionWaitTimeout = new ScheduledThreadPoolExecutor(1);
    private ScheduledFuture<?> waitTimeoutTask;
@@ -563,7 +564,10 @@ public class StubConnection extends StubBaseConnection
    }
 
    @Override
-   public void endRequest() {
+   public void endRequest() throws SQLException {
       endRequestCalled = true;
+      if (throwOnEndRequest) {
+         throw new SQLException();
+      }
    }
 }

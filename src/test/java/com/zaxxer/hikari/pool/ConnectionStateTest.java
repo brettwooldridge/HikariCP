@@ -19,9 +19,11 @@ package com.zaxxer.hikari.pool;
 import static com.zaxxer.hikari.pool.TestElf.newHikariConfig;
 import static com.zaxxer.hikari.pool.TestElf.newHikariDataSource;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNotSame;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.fail;
 
 import java.sql.Connection;
 import java.sql.ResultSet;
@@ -32,6 +34,7 @@ import org.junit.Test;
 
 import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
+import com.zaxxer.hikari.mocks.StubConnection;
 import com.zaxxer.hikari.util.UtilityElf;
 
 public class ConnectionStateTest
@@ -128,6 +131,39 @@ public class ConnectionStateTest
             connection.close();
 
             assertEquals("test", unwrap.getCatalog());
+         }
+      }
+   }
+
+   @Test
+   public void testFailedResetEvictsConnection() throws SQLException
+   {
+      try (HikariDataSource ds = newHikariDataSource()) {
+         ds.setCatalog("test");
+         ds.setMinimumIdle(1);
+         ds.setMaximumPoolSize(1);
+         ds.setConnectionTestQuery("VALUES 1");
+         ds.setDataSourceClassName("com.zaxxer.hikari.mocks.StubDataSource");
+
+         Connection connection = ds.getConnection();
+         StubConnection stub = connection.unwrap(StubConnection.class);
+         connection.setCatalog("other");
+
+         // the driver refuses the catalog reset with a SQLException carrying no SQLSTATE
+         stub.throwException = true;
+         try {
+            connection.close();
+            fail("close() should report the failed reset");
+         }
+         catch (SQLException e) {
+            // expected
+         }
+         stub.throwException = false;
+
+         try (Connection second = ds.getConnection()) {
+            StubConnection reused = second.unwrap(StubConnection.class);
+            assertNotSame("connection with an unreset catalog was returned to the pool", stub, reused);
+            assertEquals("test", reused.getCatalog());
          }
       }
    }
