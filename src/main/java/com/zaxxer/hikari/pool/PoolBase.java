@@ -245,6 +245,10 @@ abstract class PoolBase
          resetBits |= DIRTY_BIT_SCHEMA;
       }
 
+      if ((resetBits & (DIRTY_BIT_CATALOG | DIRTY_BIT_SCHEMA)) != 0 && isIsolateInternalQueries && !isAutoCommit) {
+         connection.commit();
+      }
+
       if (resetBits != 0 && logger.isDebugEnabled()) {
          logger.debug("{} - Reset ({}) on connection {}", poolName, stringFromResetBits(resetBits), connection);
       }
@@ -444,6 +448,10 @@ abstract class PoolBase
 
          if (schema != null) {
             connection.setSchema(schema);
+         }
+
+         if ((catalog != null || schema != null) && isIsolateInternalQueries && !isAutoCommit) {
+            connection.commit();
          }
 
          executeSql(connection, config.getConnectionInitSql(), true);
