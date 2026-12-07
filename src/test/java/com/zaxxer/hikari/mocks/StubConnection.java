@@ -59,6 +59,7 @@ public class StubConnection extends StubBaseConnection
    private long waitTimeout;
    public boolean beginRequestCalled = false;
    public boolean endRequestCalled = false;
+   public boolean commitCalled = false;
 
    private static ScheduledExecutorService connectionWaitTimeout = new ScheduledThreadPoolExecutor(1);
    private ScheduledFuture<?> waitTimeoutTask;
@@ -156,6 +157,7 @@ public class StubConnection extends StubBaseConnection
    @Override
    public void commit() throws SQLException
    {
+      commitCalled = true;
       refreshConnectionWaitTimeout();
    }
 
