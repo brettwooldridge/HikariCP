@@ -56,6 +56,7 @@ public abstract class ProxyConnection implements Connection
 
    private int dirtyBits;
    private boolean isCommitStateDirty;
+   private boolean isClosing;
 
    private boolean isReadOnly;
    private boolean isAutoCommit;
@@ -239,6 +240,17 @@ public abstract class ProxyConnection implements Connection
    @Override
    public final void close() throws SQLException
    {
+      // Claim the close before touching any state: a second, concurrent close() of the same
+      // Connection must be the no-op java.sql.Connection requires, not a second cleanup and
+      // a second return of the pool entry.
+      synchronized (this) {
+         if (isClosing) {
+            return;
+         }
+
+         isClosing = true;
+      }
+
       // Closing statements can cause connection eviction, so this must run before the conditional below
       closeStatements();
 
