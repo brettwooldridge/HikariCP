@@ -64,141 +64,66 @@ public class UtilityElfTest
    }
 
    @Test
-   public void shouldMaskPasswordQueryParameter()
+   public void shouldMaskAuthorityPassword()
    {
-      //Arrange
-      String url = "jdbc:mysql://host:3306/db?password=secret&user=admin";
-
-      //Act
-      String masked = UtilityElf.maskPasswordInJdbcUrl(url);
-
-      //Assert
-      assertEquals("jdbc:mysql://host:3306/db?password=<masked>&user=admin", masked);
+      assertEquals("jdbc:postgresql://admin:<masked>@db.internal:5432/prod",
+         UtilityElf.maskPasswordInJdbcUrl("jdbc:postgresql://admin:s3cret@db.internal:5432/prod"));
+      assertEquals("jdbc:mysql://:<masked>@host/db",
+         UtilityElf.maskPasswordInJdbcUrl("jdbc:mysql://:secret@host/db"));
+      assertEquals("jdbc:postgresql://app:<masked>@host/db",
+         UtilityElf.maskPasswordInJdbcUrl("jdbc:postgresql://app:123,sec;ret@host/db"));
    }
 
    @Test
-   public void shouldMaskPasswordEmbeddedInUrlAuthority()
+   public void shouldMaskThroughLastAtSignBeforeQuery()
    {
-      //Arrange
-      String url = "jdbc:postgresql://admin:s3cret@db.internal:5432/prod";
-
-      //Act
-      String masked = UtilityElf.maskPasswordInJdbcUrl(url);
-
-      //Assert
-      assertEquals("jdbc:postgresql://admin:<masked>@db.internal:5432/prod", masked);
+      assertEquals("jdbc:mysql://app:<masked>@host:3306?user=admin@example.org&password=<masked>",
+         UtilityElf.maskPasswordInJdbcUrl("jdbc:mysql://app:p:a@ss@host:3306?user=admin@example.org&password=other"));
    }
 
    @Test
-   public void shouldMaskBothAuthorityAndQueryParameterPasswords()
+   public void shouldMaskPasswordThatLooksLikeAParameter()
    {
-      //Arrange
-      String url = "jdbc:postgresql://user:pass@host/db?password=other";
-
-      //Act
-      String masked = UtilityElf.maskPasswordInJdbcUrl(url);
-
-      //Assert
-      assertEquals("jdbc:postgresql://user:<masked>@host/db?password=<masked>", masked);
+      assertEquals("jdbc:mysql://app:<masked>@host/db?password=<masked>",
+         UtilityElf.maskPasswordInJdbcUrl("jdbc:mysql://app:123;password=suffix@host/db?password=other"));
+      assertEquals("jdbc:mysql://app:<masked>@host;password=<masked>",
+         UtilityElf.maskPasswordInJdbcUrl("jdbc:mysql://app:p@ss@host;password=other@ss"));
    }
 
    @Test
-   public void shouldPreservePortWhenMaskingAuthorityPassword()
+   public void shouldMaskPasswordsPerHost()
    {
-      //Arrange
-      String url = "jdbc:mysql://user:pass@host:3306/db";
-
-      //Act
-      String masked = UtilityElf.maskPasswordInJdbcUrl(url);
-
-      //Assert
-      assertEquals("jdbc:mysql://user:<masked>@host:3306/db", masked);
+      assertEquals("jdbc:mysql://alice:<masked>@one:3306,bob:<masked>@two:3307/db",
+         UtilityElf.maskPasswordInJdbcUrl("jdbc:mysql://alice:p@ss@one:3306,bob:secret@two:3307/db"));
+      assertEquals("jdbc:mysql://alice@one,bob:<masked>@two/db",
+         UtilityElf.maskPasswordInJdbcUrl("jdbc:mysql://alice@one,bob:secret@two/db"));
+      assertEquals("jdbc:mysql://[::1]:3306,one:3306,bob:<masked>@two/db",
+         UtilityElf.maskPasswordInJdbcUrl("jdbc:mysql://[::1]:3306,one:3306,bob:secret@two/db"));
    }
 
    @Test
-   public void shouldNotMaskUrlWithoutAuthorityPassword()
+   public void shouldPreserveHostAndParametersWithoutUserInfo()
    {
-      //Arrange
-      String url = "jdbc:postgresql://host:5432/db?user=admin";
-
-      //Act
-      String masked = UtilityElf.maskPasswordInJdbcUrl(url);
-
-      //Assert
-      assertEquals(url, masked);
+      assertEquals("jdbc:mysql://host:3306/db?password=<masked>&user=admin",
+         UtilityElf.maskPasswordInJdbcUrl("jdbc:mysql://host:3306/db?password=secret&user=admin"));
+      assertEquals("jdbc:sqlserver://host:1433;user=admin@example.org;password=<masked>",
+         UtilityElf.maskPasswordInJdbcUrl("jdbc:sqlserver://host:1433;user=admin@example.org;password=p@ss"));
+      assertEquals("jdbc:sqlserver://[::1]:1433;password=<masked>;applicationName=a/b",
+         UtilityElf.maskPasswordInJdbcUrl("jdbc:sqlserver://[::1]:1433;password=p@ss;applicationName=a/b"));
    }
 
    @Test
-   public void shouldMaskEverythingAfterFirstColonInAuthority()
+   public void shouldIgnoreAtSignsOutsideTheAuthority()
    {
-      //Arrange
-      String url = "jdbc:postgresql://user:p:a:ss@host/db";
-
-      //Act
-      String masked = UtilityElf.maskPasswordInJdbcUrl(url);
-
-      //Assert
-      assertEquals("jdbc:postgresql://user:<masked>@host/db", masked);
+      assertUnchanged("jdbc:mysql://host:3306/db@name");
+      assertUnchanged("jdbc:mysql://host:3306?user=admin@example.org");
+      assertUnchanged("jdbc:mysql://host:3306#admin@example.org");
+      assertUnchanged("jdbc:mysql://host:3306/db?label=a,b:80@domain");
    }
 
-   @Test
-   public void shouldNotMaskUrlWithAtSignInQueryParameter()
+   private static void assertUnchanged(String url)
    {
-      //Arrange
-      String url = "jdbc:mysql://host:3306/db?user=admin@corp.com";
-
-      //Act
-      String masked = UtilityElf.maskPasswordInJdbcUrl(url);
-
-      //Assert
-      assertEquals(url, masked);
-   }
-
-   @Test
-   public void shouldMaskAuthorityPasswordWithEmptyUsername()
-   {
-      //Arrange
-      String url = "jdbc:postgresql://:secret@host:5432/db";
-
-      //Act
-      String masked = UtilityElf.maskPasswordInJdbcUrl(url);
-
-      //Assert
-      assertEquals("jdbc:postgresql://:<masked>@host:5432/db", masked);
-   }
-
-   @Test
-   public void shouldNotMaskMalformedPasswordsWithReservedDelimiters()
-   {
-      //Arrange: RFC 3986 reserves / ? # as delimiters inside the authority, so these
-      //passwords cannot be told apart from path/query content by a regex over the URL.
-      String urlWithSlash = "jdbc:mysql://app:Sup3r/Secur3@dbhost/db";
-      String urlWithQuestion = "jdbc:mysql://app:Secret?x@dbhost/db";
-      String urlWithHash = "jdbc:mysql://app:Secret#x@dbhost/db";
-
-      //Act
-      String maskedSlash = UtilityElf.maskPasswordInJdbcUrl(urlWithSlash);
-      String maskedQuestion = UtilityElf.maskPasswordInJdbcUrl(urlWithQuestion);
-      String maskedHash = UtilityElf.maskPasswordInJdbcUrl(urlWithHash);
-
-      //Assert
-      assertEquals(urlWithSlash, maskedSlash);
-      assertEquals(urlWithQuestion, maskedQuestion);
-      assertEquals(urlWithHash, maskedHash);
-   }
-
-   @Test
-   public void shouldMaskPasswordContainingAtSignInAuthority()
-   {
-      //Arrange: the password may contain at-signs, so the userinfo ends at the last
-      //at-sign before the path delimiter, not at the first one.
-      String url = "jdbc:mysql://app:p@ss@host/db";
-
-      //Act
-      String masked = UtilityElf.maskPasswordInJdbcUrl(url);
-
-      //Assert
-      assertEquals("jdbc:mysql://app:<masked>@host/db", masked);
+      assertEquals(url, UtilityElf.maskPasswordInJdbcUrl(url));
    }
 
    public static class ClassA {}

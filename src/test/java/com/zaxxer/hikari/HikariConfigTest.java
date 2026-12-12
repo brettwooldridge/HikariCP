@@ -71,6 +71,18 @@ public class HikariConfigTest {
       }
    }
 
+   @Test
+   public void testAuthorityPasswordLogging() {
+      HikariConfig config = newHikariConfig();
+      String url = "jdbc:postgresql://admin:s3cret@db.internal:5432/prod";
+      config.setJdbcUrl(url);
+      config.validate();
+
+      assertTrue(testAppender.getLog().contains("jdbc:postgresql://admin:<masked>@db.internal:5432/prod"));
+      assertFalse(testAppender.getLog().contains("s3cret"));
+      assertEquals(url, config.getJdbcUrl());
+   }
+
    private void testJdbcUrl(String jdbcUrl) {
       HikariConfig config = newHikariConfig();
       config.setJdbcUrl(jdbcUrl);

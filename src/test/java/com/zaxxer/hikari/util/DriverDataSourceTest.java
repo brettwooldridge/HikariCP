@@ -58,6 +58,14 @@ public class DriverDataSourceTest {
       }
    }
 
+   @Test
+   public void testAuthorityPasswordInDriverError() {
+      String url = "jdbc:invalid://app:prefix&sslPassword=suffix@host/db?password=other";
+      var error = assertThrows(RuntimeException.class, () -> new DriverDataSource(url, null, new Properties(), null, null));
+
+      assertEquals("Failed to get driver instance for jdbcUrl=jdbc:invalid://app:<masked>@host/db?password=<masked>", error.getMessage());
+   }
+
    private void testExceptionMessage(String jdbcUrl) {
       try {
          new DriverDataSource(jdbcUrl, null, new Properties(), null, null);

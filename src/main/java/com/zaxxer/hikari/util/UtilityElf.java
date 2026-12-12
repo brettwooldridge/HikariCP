@@ -42,21 +42,11 @@ public final class UtilityElf
 {
    private static final Logger LOGGER = LoggerFactory.getLogger(UtilityElf.class);
 
-   /**
-    * A pattern to mask the password query parameter in JDBC URLs (e.g. {@code ?password=secret}).
-    */
+   private static final Pattern JDBC_AUTHORITY = Pattern.compile("^([^/?#;]+://)([^/?#@]*@[^/?#]*)");
+   private static final Pattern HOST_PROPERTIES = Pattern.compile("(?:^|@)(?:\\[[^]]+]|[^:@;]*)(?::[0-9]+)?(?=;[^;@=]+=)");
+   private static final Pattern USERINFO_PASSWORD = Pattern.compile("^([^@:]*:).*@");
+   private static final Pattern MYSQL_USERINFO_PASSWORD = Pattern.compile("((?:^|,)[^,:@\\[]*:)(?![0-9]+,)[^@]*@(?:[^,]*@)?");
    private static final Pattern PASSWORD_MASKING_PATTERN = Pattern.compile("([?&;][^&#;=]*[pP]assword=)[^&#;]*");
-
-   /**
-    * A pattern to mask the password embedded in the authority of JDBC URLs
-    * (e.g. {@code jdbc:postgresql://user:password@host}). Only the secret that follows the
-    * first colon of the userinfo is masked; the username is preserved for log readability.
-    * The password may itself contain at-signs, so the match extends to the last at-sign
-    * before the first path, query or fragment delimiter ({@code / ? #}); a query value
-    * containing an at-sign (e.g. {@code ?user=admin@corp.com}) is never swallowed, and
-    * passwords containing those delimiters unencoded are left as-is.
-    */
-   private static final Pattern AUTHORITY_PASSWORD_MASKING_PATTERN = Pattern.compile("(://[^/?#@:]*:)[^/?#]*(@)");
 
    private UtilityElf()
    {
@@ -65,8 +55,18 @@ public final class UtilityElf
 
    public static String maskPasswordInJdbcUrl(String jdbcUrl)
    {
-      String masked = PASSWORD_MASKING_PATTERN.matcher(jdbcUrl).replaceAll("$1<masked>");
-      return AUTHORITY_PASSWORD_MASKING_PATTERN.matcher(masked).replaceAll("$1<masked>$2");
+      var authority = JDBC_AUTHORITY.matcher(jdbcUrl);
+      if (authority.find()) {
+         var protocol = authority.group(1).toLowerCase(Locale.ENGLISH);
+         var hosts = authority.group(2);
+         var properties = HOST_PROPERTIES.matcher(hosts);
+         var start = authority.end() == jdbcUrl.length() || protocol.contains(":sqlserver:") ? 0 : hosts.indexOf('@');
+         var end = properties.find(start) ? properties.end() : hosts.length();
+         var pattern = protocol.contains(":mysql:") ? MYSQL_USERINFO_PASSWORD : USERINFO_PASSWORD;
+         var masked = pattern.matcher(hosts.substring(0, end)).replaceAll("$1<masked>@");
+         jdbcUrl = authority.group(1) + masked + jdbcUrl.substring(authority.start(2) + end);
+      }
+      return PASSWORD_MASKING_PATTERN.matcher(jdbcUrl).replaceAll("$1<masked>");
    }
 
    /**
