@@ -42,10 +42,10 @@ public final class UtilityElf
 {
    private static final Logger LOGGER = LoggerFactory.getLogger(UtilityElf.class);
 
-   /**
-    * A pattern to match and mask passwords in JDBC URLs.
-    * It looks for the "password" parameter in the URL and replaces its value with "<masked>".
-    */
+   private static final Pattern JDBC_AUTHORITY = Pattern.compile("^([^/?#;]+://)([^/?#@]*@[^/?#]*)");
+   private static final Pattern HOST_PROPERTIES = Pattern.compile("(?:^|@)(?:\\[[^]]+]|[^:@;]*)(?::[0-9]+)?(?=;[^;@=]+=)");
+   private static final Pattern USERINFO_PASSWORD = Pattern.compile("^([^@:]*:).*@");
+   private static final Pattern MYSQL_USERINFO_PASSWORD = Pattern.compile("((?:^|,)[^,:@\\[]*:)(?![0-9]+,)[^@]*@(?:[^,]*@)?");
    private static final Pattern PASSWORD_MASKING_PATTERN = Pattern.compile("([?&;][^&#;=]*[pP]assword=)[^&#;]*");
 
    private UtilityElf()
@@ -55,6 +55,17 @@ public final class UtilityElf
 
    public static String maskPasswordInJdbcUrl(String jdbcUrl)
    {
+      var authority = JDBC_AUTHORITY.matcher(jdbcUrl);
+      if (authority.find()) {
+         var protocol = authority.group(1).toLowerCase(Locale.ENGLISH);
+         var hosts = authority.group(2);
+         var properties = HOST_PROPERTIES.matcher(hosts);
+         var start = authority.end() == jdbcUrl.length() || protocol.contains(":sqlserver:") ? 0 : hosts.indexOf('@');
+         var end = properties.find(start) ? properties.end() : hosts.length();
+         var pattern = protocol.contains(":mysql:") ? MYSQL_USERINFO_PASSWORD : USERINFO_PASSWORD;
+         var masked = pattern.matcher(hosts.substring(0, end)).replaceAll("$1<masked>@");
+         jdbcUrl = authority.group(1) + masked + jdbcUrl.substring(authority.start(2) + end);
+      }
       return PASSWORD_MASKING_PATTERN.matcher(jdbcUrl).replaceAll("$1<masked>");
    }
 
