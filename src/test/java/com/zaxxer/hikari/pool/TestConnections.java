@@ -30,7 +30,9 @@ import org.junit.Before;
 import org.junit.Test;
 
 import java.sql.*;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static com.zaxxer.hikari.pool.TestElf.*;
@@ -281,6 +283,78 @@ public class TestConnections
          assertFalse("Connection should be open", unwrap2.isClosed());
 
          conn2.close();
+      }
+      finally {
+         setConfigUnitTest(false);
+      }
+   }
+
+   @Test
+   public void testSoftEvictDuringKeepalive() throws Exception
+   {
+      final AtomicBoolean blockValidation = new AtomicBoolean();
+      final CountDownLatch validating = new CountDownLatch(1);
+      final CountDownLatch validationMayFinish = new CountDownLatch(1);
+      final CountDownLatch physicallyClosed = new CountDownLatch(1);
+      final AtomicReference<Connection> borrowed = new AtomicReference<>();
+
+      final StubDataSource sds = new StubDataSource() {
+         @Override
+         public Connection getConnection()
+         {
+            return new StubConnection() {
+               @Override
+               public boolean isValid(int timeout) throws SQLException
+               {
+                  if (blockValidation.getAndSet(false)) {
+                     validating.countDown();
+                     try {
+                        validationMayFinish.await(10, SECONDS);
+                     }
+                     catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                     }
+                  }
+                  return super.isValid(timeout);
+               }
+
+               @Override
+               public void close()
+               {
+                  if (this == borrowed.get()) {
+                     physicallyClosed.countDown();
+                  }
+               }
+            };
+         }
+      };
+
+      HikariConfig config = newHikariConfig();
+      config.setMinimumIdle(0);
+      config.setMaximumPoolSize(1);
+      config.setConnectionTimeout(2500);
+      config.setDataSource(sds);
+
+      setConfigUnitTest(true);
+      try (HikariDataSource ds = new HikariDataSource(config)) {
+         getUnsealedConfig(ds).setKeepaliveTime(500);
+
+         HikariPool pool = getPool(ds);
+         Connection connection = pool.getConnection();
+         borrowed.set(connection.unwrap(Connection.class));
+         connection.close();
+
+         blockValidation.set(true);
+         try {
+            assertTrue("Keepalive did not run", validating.await(5, SECONDS));
+            pool.softEvictConnections();
+         }
+         finally {
+            validationMayFinish.countDown();
+         }
+
+         assertTrue("Connection evicted during keepalive was not closed", physicallyClosed.await(5, SECONDS));
+         assertEquals(0, pool.getTotalConnections());
       }
       finally {
          setConfigUnitTest(false);

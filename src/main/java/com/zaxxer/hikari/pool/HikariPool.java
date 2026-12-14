@@ -885,7 +885,14 @@ public final class HikariPool extends PoolBase implements HikariPoolMXBean, IBag
             }
             else {
                connectionBag.unreserve(poolEntry);
-               logger.debug("{} - keepalive: connection {} is alive", poolName, poolEntry.connection);
+               if (poolEntry.isMarkedEvicted()) {
+                  if (softEvictConnection(poolEntry, EVICTED_CONNECTION_MESSAGE, false /* not owner */)) {
+                     addBagItem(connectionBag.getWaitingThreadCount());
+                  }
+               }
+               else {
+                  logger.debug("{} - keepalive: connection {} is alive", poolName, poolEntry.connection);
+               }
             }
          }
       }
