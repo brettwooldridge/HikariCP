@@ -110,6 +110,18 @@ public class HikariDataSource extends HikariConfig implements DataSource, Closea
                try {
                   pool = result = new HikariPool(this);
                   this.seal();
+                  if (isClosed()) {
+                     // close() ran while the pool was starting and saw no pool
+                     // to shut down, so shut the just-started pool down here
+                     // rather than leaving it running behind a closed DataSource.
+                     try {
+                        result.shutdown();
+                     }
+                     catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                     }
+                     throw new SQLException("HikariDataSource " + this + " has been closed.");
+                  }
                }
                catch (PoolInitializationException pie) {
                   if (pie.getCause() instanceof SQLException) {
