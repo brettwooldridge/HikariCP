@@ -41,6 +41,7 @@ public class HikariDataSource extends HikariConfig implements DataSource, Closea
 {
    private static final Logger LOGGER = LoggerFactory.getLogger(HikariDataSource.class);
 
+   private final Object lifecycle = new Object();
    private final AtomicBoolean isShutdown = new AtomicBoolean();
 
    private final HikariPool fastPathPool;
@@ -105,20 +106,37 @@ public class HikariDataSource extends HikariConfig implements DataSource, Closea
          synchronized (this) {
             result = pool;
             if (result == null) {
+               if (isClosed()) {
+                  throw new SQLException("HikariDataSource " + this + " has been closed.");
+               }
+
                validate();
                LOGGER.info("{} - Starting...", getPoolName());
+
                try {
-                  pool = result = new HikariPool(this);
-                  this.seal();
+                  result = new HikariPool(this);
                }
                catch (PoolInitializationException pie) {
                   if (pie.getCause() instanceof SQLException) {
                      throw (SQLException) pie.getCause();
                   }
-                  else {
-                     throw pie;
+                  throw pie;
+               }
+
+               final boolean closed;
+               synchronized (lifecycle) {
+                  closed = isClosed();
+                  if (!closed) {
+                     this.seal();
+                     pool = result;
                   }
                }
+
+               if (closed) {
+                  shutdownPool(result);
+                  throw new SQLException("HikariDataSource " + this + " has been closed.");
+               }
+
                LOGGER.info("{} - Start completed.", getPoolName());
             }
          }
@@ -339,21 +357,31 @@ public class HikariDataSource extends HikariConfig implements DataSource, Closea
    @Override
    public void close()
    {
-      if (isShutdown.getAndSet(true)) {
-         return;
+      final HikariPool p;
+
+      synchronized (lifecycle) {
+         if (isShutdown.getAndSet(true)) {
+            return;
+         }
+
+         p = pool;
       }
 
-      var p = pool;
       if (p != null) {
-         try {
-            LOGGER.info("{} - Shutdown initiated...", getPoolName());
-            p.shutdown();
-            LOGGER.info("{} - Shutdown completed.", getPoolName());
-         }
-         catch (InterruptedException e) {
-            LOGGER.warn("{} - Interrupted during closing", getPoolName(), e);
-            Thread.currentThread().interrupt();
-         }
+         shutdownPool(p);
+      }
+   }
+
+   private void shutdownPool(HikariPool p)
+   {
+      try {
+         LOGGER.info("{} - Shutdown initiated...", getPoolName());
+         p.shutdown();
+         LOGGER.info("{} - Shutdown completed.", getPoolName());
+      }
+      catch (InterruptedException e) {
+         LOGGER.warn("{} - Interrupted during closing", getPoolName(), e);
+         Thread.currentThread().interrupt();
       }
    }
 
