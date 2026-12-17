@@ -205,13 +205,14 @@ of 0 means that idle connections are never removed from the pool.  The minimum a
 
 &#9203;``keepaliveTime``<br/>
 This property controls how frequently HikariCP will attempt to keep a connection alive, in order to prevent
-it from being timed out by the database or network infrastructure. This value must be less than the
-`maxLifetime` value. A "keepalive" will only occur on an idle connection. When the time arrives for a "keepalive"
+it from being timed out by the database or network infrastructure. The interval must be shorter than
+`maxLifetime` unless `maxLifetime` is 0 (unlimited). Set `keepaliveTime` to 0 to disable keepalives.
+A "keepalive" will only occur on an idle connection. When the time arrives for a "keepalive"
 against a given connection, that connection will be removed from the pool, "pinged", and then returned to the
 pool. The 'ping' is one of either: invocation of the JDBC4 `isValid()` method, or execution of the
 `connectionTestQuery`. Typically, the duration out-of-the-pool should be measured in single digit milliseconds
 or even sub-millisecond, and therefore should have little or no noticeable performance impact. The minimum
-allowed value is 30000ms (30 seconds), but a value in the range of minutes is most desirable.
+nonzero value is 30000ms (30 seconds), but a value in the range of minutes is most desirable.
 *Default: 120000 (2 minutes)*
 
 &#9203;``maxLifetime``<br/>
