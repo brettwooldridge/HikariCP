@@ -277,7 +277,12 @@ public class ConcurrentBag<T extends IConcurrentBagEntry> implements AutoCloseab
          LOGGER.warn("Attempt to remove an object from the bag that does not exist: {}", bagEntry);
       }
 
-      threadLocalList.get().remove(bagEntry);
+      if (useWeakThreadLocals) {
+         threadLocalList.get().removeIf(entry -> ((WeakReference<?>) entry).get() == bagEntry);
+      }
+      else {
+         threadLocalList.get().remove(bagEntry);
+      }
 
       return removed;
    }

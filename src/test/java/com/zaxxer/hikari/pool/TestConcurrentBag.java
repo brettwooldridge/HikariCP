@@ -23,10 +23,14 @@ import static java.util.concurrent.TimeUnit.MILLISECONDS;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
 import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
+import java.lang.ref.WeakReference;
+import java.lang.reflect.Field;
+import java.util.List;
 import java.util.concurrent.CompletableFuture;
 
 import org.junit.AfterClass;
@@ -112,6 +116,46 @@ public class TestConcurrentBag
          }
 
          assertNotNull(notinuse.toString());
+      }
+   }
+
+   @Test
+   @SuppressWarnings("unchecked")
+   public void testRemoveClearsWeakThreadLocalEntry() throws Exception
+   {
+      String previous = System.getProperty("com.zaxxer.hikari.useWeakReferences");
+      System.setProperty("com.zaxxer.hikari.useWeakReferences", "true");
+      try (ConcurrentBag<PoolEntry> bag = new ConcurrentBag<>(x -> CompletableFuture.completedFuture(Boolean.TRUE))) {
+         PoolEntry removed = pool.newPoolEntry(false);
+         PoolEntry kept = pool.newPoolEntry(false);
+         bag.add(removed);
+         bag.add(kept);
+
+         assertNotNull(bag.borrow(100, MILLISECONDS));
+         assertNotNull(bag.borrow(100, MILLISECONDS));
+         bag.requite(removed);
+         bag.requite(kept);
+
+         Field field = ConcurrentBag.class.getDeclaredField("threadLocalList");
+         field.setAccessible(true);
+         List<Object> threadLocal = ((ThreadLocal<List<Object>>) field.get(bag)).get();
+         assertEquals(2, threadLocal.size());
+
+         assertTrue(bag.reserve(removed));
+         assertTrue(bag.remove(removed));
+         assertEquals(1, threadLocal.size());
+         assertSame(kept, ((WeakReference<?>) threadLocal.get(0)).get());
+
+         assertSame(kept, bag.borrow(100, MILLISECONDS));
+         assertEquals(0, threadLocal.size());
+      }
+      finally {
+         if (previous == null) {
+            System.clearProperty("com.zaxxer.hikari.useWeakReferences");
+         }
+         else {
+            System.setProperty("com.zaxxer.hikari.useWeakReferences", previous);
+         }
       }
    }
 }
