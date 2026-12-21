@@ -19,6 +19,7 @@ package com.zaxxer.hikari.pool;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -34,11 +35,16 @@ class ProxyLeakTask implements Runnable
    private static final Logger LOGGER = LoggerFactory.getLogger(ProxyLeakTask.class);
    static final ProxyLeakTask NO_LEAK;
 
+   private static final int NEW = 0;
+   private static final int RUNNING = 1;
+   private static final int LEAKED = 2;
+   private static final int CANCELLED = 3;
+
    private ScheduledFuture<?> scheduledFuture;
    private String connectionName;
    private Exception exception;
    private String threadName;
-   private boolean isLeaked;
+   private final AtomicInteger state = new AtomicInteger();
 
    static
    {
@@ -74,7 +80,9 @@ class ProxyLeakTask implements Runnable
    @Override
    public void run()
    {
-      isLeaked = true;
+      if (!state.compareAndSet(NEW, RUNNING)) {
+         return;
+      }
 
       final var stackTrace = exception.getStackTrace();
       final var trace = new StackTraceElement[stackTrace.length - 5];
@@ -83,12 +91,15 @@ class ProxyLeakTask implements Runnable
 
       exception.setStackTrace(trace);
       LOGGER.warn("Connection leak detection triggered for {} on thread {}, stack trace follows", connectionName, threadName, exception);
+      if (!state.compareAndSet(RUNNING, LEAKED)) {
+         LOGGER.info("Previously reported leaked connection {} on thread {} was returned to the pool (unleaked)", connectionName, threadName);
+      }
    }
 
    void cancel()
    {
       scheduledFuture.cancel(false);
-      if (isLeaked) {
+      if (state.getAndSet(CANCELLED) == LEAKED) {
          LOGGER.info("Previously reported leaked connection {} on thread {} was returned to the pool (unleaked)", connectionName, threadName);
       }
    }

@@ -34,9 +34,13 @@ import static org.junit.Assert.fail;
 import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
 import java.io.PrintWriter;
+import java.lang.reflect.Proxy;
 import java.sql.Connection;
 import java.sql.SQLException;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 
 import org.apache.logging.log4j.Level;
@@ -131,5 +135,77 @@ public class MiscTest
             setSlf4jLogLevel(HikariPool.class, Level.INFO);
          }
       }
+   }
+
+   @Test
+   public void testLeakReportedAfterCancelIsNotContradicted() throws Exception
+   {
+      final CountDownLatch inLog = new CountDownLatch(1);
+      final CountDownLatch release = new CountDownLatch(1);
+      final ByteArrayOutputStream baos = new ByteArrayOutputStream() {
+         @Override
+         public void write(byte[] b, int off, int len) {
+            inLog.countDown();
+            try {
+               release.await(10, SECONDS);
+            }
+            catch (InterruptedException e) {
+               Thread.currentThread().interrupt();
+            }
+            super.write(b, off, len);
+         }
+      };
+      final ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor();
+      final ExecutorService closer = Executors.newSingleThreadExecutor();
+      try (PrintStream ps = new PrintStream(baos, true)) {
+         setSlf4jTargetStream(ProxyLeakTask.class, ps);
+         setSlf4jLogLevel(ProxyLeakTask.class, Level.INFO);
+         final ProxyLeakTask task = new ProxyLeakTask(new PoolEntry(stubConnection(), null, false, false));
+         task.schedule(scheduler, 0);
+         assertTrue("leak task never reached the logger", inLog.await(10, SECONDS));
+         closer.submit(task::cancel).get(10, SECONDS);
+         release.countDown();
+         scheduler.shutdown();
+         assertTrue(scheduler.awaitTermination(10, SECONDS));
+      }
+      finally {
+         release.countDown();
+         closer.shutdownNow();
+         scheduler.shutdownNow();
+         setSlf4jTargetStream(ProxyLeakTask.class, System.out);
+         setSlf4jLogLevel(ProxyLeakTask.class, Level.WARN);
+      }
+      final String out = baos.toString();
+      final int leaked = out.indexOf("Connection leak detection triggered");
+      final int unleaked = out.indexOf("(unleaked)");
+      assertTrue("expected the leak report in *" + out + "*", leaked >= 0);
+      assertTrue("expected the unleaked report after the leak report in *" + out + "*", unleaked > leaked);
+      assertEquals("duplicate unleaked report in *" + out + "*", unleaked, out.lastIndexOf("(unleaked)"));
+   }
+
+   @Test
+   public void testLeakCancelBeforeRunLogsNothing() throws Exception
+   {
+      final ByteArrayOutputStream baos = new ByteArrayOutputStream();
+      final ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor();
+      try (PrintStream ps = new PrintStream(baos, true)) {
+         setSlf4jTargetStream(ProxyLeakTask.class, ps);
+         setSlf4jLogLevel(ProxyLeakTask.class, Level.INFO);
+         final ProxyLeakTask task = new ProxyLeakTask(new PoolEntry(stubConnection(), null, false, false));
+         task.schedule(scheduler, 60_000);
+         task.cancel();
+         task.run();
+      }
+      finally {
+         scheduler.shutdownNow();
+         setSlf4jTargetStream(ProxyLeakTask.class, System.out);
+         setSlf4jLogLevel(ProxyLeakTask.class, Level.WARN);
+      }
+      assertEquals("", baos.toString());
+   }
+
+   private Connection stubConnection()
+   {
+      return (Connection) Proxy.newProxyInstance(getClass().getClassLoader(), new Class<?>[] {Connection.class}, (proxy, method, args) -> "stubConnection");
    }
 }
