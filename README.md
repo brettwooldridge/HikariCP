@@ -158,6 +158,15 @@ still use *DataSource* properties to configure your driver and is in fact recomm
 specified in the URL itself.
 *Default: none*
 
+**Driver-specific properties:** Use ``config.addDataSourceProperty("name", value)`` in Java, or
+``dataSource.name=value`` in a HikariCP properties file or a ``Properties`` object passed to
+``HikariConfig``. The correct names and values depend on your JDBC driver.
+
+With ``jdbcUrl``, HikariCP passes these properties to the JDBC driver's ``connect`` method. With
+``dataSourceClassName``, HikariCP applies them through setters on the ``DataSource`` it creates.
+If you provide an existing ``DataSource`` with ``setDataSource()``, configure that instance directly;
+HikariCP does not apply these properties to it.
+
 ***
 
 &#128292;``username``<br/>
